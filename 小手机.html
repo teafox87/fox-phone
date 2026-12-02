@@ -12556,6 +12556,23 @@ button.moment-reply .moment-reply-target {
   }
 }
 
+
+/* 群聊右滑退出 */
+#screen-group.swipe-exit {
+  pointer-events: none;
+  animation: group-swipe-out 0.24s cubic-bezier(0.4, 0, 0.8, 0.4) both;
+}
+
+@keyframes group-swipe-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0.35; transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #screen-group.swipe-exit {
+    animation: none;
+  }
+}
 </style>
 </head>
 <body>
@@ -12851,7 +12868,7 @@ button.moment-reply .moment-reply-target {
           <span class="chat-sub"><span class="dot" aria-hidden="true"></span><span id="groupStatus">还没有群聊</span></span>
         </span>
       </div>
-      <button class="round-btn manual-reply-btn hidden" id="groupReplyTrigger" type="button" data-action="trigger-group-reply" title="让群友回复" aria-label="让群友回复">↩</button>
+      <button class="round-btn manual-reply-btn hidden" id="groupReplyTrigger" type="button" data-action="trigger-group-reply" title="让所有群友回复" aria-label="让所有群友回复">↩</button>
       <button class="round-btn" type="button" data-action="open-group-info" aria-label="聊天信息">⋯</button>
     </header>
 
@@ -17944,6 +17961,7 @@ button.moment-reply .moment-reply-target {
   const pendingGroupSpeakers = new Map();
   const manualChatReplyQueue = new Map();
   const manualGroupReplyQueue = new Map();
+  const groupBatchReplyRunning = new Set();
   let socialWritingBusy = false;
   let socialWritingJob = null;
   let momentsFilterCharacterId = '';
@@ -18044,7 +18062,7 @@ button.moment-reply .moment-reply-target {
   async function triggerManualGroupReply() {
     const group = getActiveGroup();
     if (!group) return;
-    if (isGroupPending(group.id)) return;
+    if (isGroupPending(group.id) || groupBatchReplyRunning.has(group.id)) return;
     const queued = manualGroupReplyQueue.get(group.id);
     if (!queued) {
       showToast('先在群里发一条消息，再让群友回复。', 'info', 2400);
@@ -18052,15 +18070,29 @@ button.moment-reply .moment-reply-target {
     }
     manualGroupReplyQueue.delete(group.id);
     syncManualReplyButtons();
-    let speaker = queued.speakerId ? getCharacterById(queued.speakerId) : null;
-    if (!speaker || !getGroupSpeakers(group).some(function (member) { return member.id === speaker.id; })) {
-      speaker = pickGroupSpeaker(group);
-    }
-    if (!speaker) {
+    const speakers = getGroupSpeakers(group).filter(function (speaker, index, list) {
+      return speaker && list.findIndex(function (item) { return item.id === speaker.id; }) === index;
+    });
+    if (!speakers.length) {
       showToast('群里还没有成员。', 'warning');
       return;
     }
-    await generateGroupReply(speaker, queued.prompt, group);
+    groupBatchReplyRunning.add(group.id);
+    try {
+      for (let index = 0; index < speakers.length; index++) {
+        if (!getGroupById(group.id)) break;
+        const speaker = speakers[index];
+        if (index > 0) await sleep(140);
+        try {
+          await generateGroupReply(speaker, queued.prompt, group);
+        } catch (err) {
+          console.error('群友依次回复失败：', err);
+          setGroupBusy(false, null, group);
+        }
+      }
+    } finally {
+      groupBatchReplyRunning.delete(group.id);
+    }
   }
 
   function updateChatHeader() {
@@ -20195,7 +20227,7 @@ button.moment-reply .moment-reply-target {
     if (typing) typing.hidden = !busy;
     if (busy) {
       const name = speaker ? getCharName(speaker) : '有人';
-      setText('groupTypingAvatar', getInitial(name));
+      setGroupTypingSpeaker(speaker);
       setText('groupTypingLabel', speaker ? name + ' 正在输入' : '有人正在输入');
     }
     const hasMembers = getGroupSpeakers(group).length > 0;
@@ -20212,6 +20244,22 @@ button.moment-reply .moment-reply-target {
         : (manualGroupReplyQueue.has(group.id) ? '等待回复中...' : groupStatusText(group));
     }
     applyChatBackground('group').catch(function (err) { console.warn('群聊背景加载失败：', err); });
+  }
+
+  function setGroupTypingSpeaker(speaker) {
+    const avatar = document.getElementById('groupTypingAvatar');
+    const typing = document.getElementById('groupTyping');
+    if (!avatar) return;
+    if (speaker) {
+      avatar.setAttribute('data-char-avatar', speaker.id);
+      avatar.textContent = getInitial(getCharName(speaker));
+      applyCharacterAvatars(typing || avatar.parentElement).catch(function (err) { console.warn('群聊输入头像加载失败：', err); });
+    } else {
+      avatar.removeAttribute('data-char-avatar');
+      avatar.classList.remove('has-photo');
+      avatar.style.backgroundImage = '';
+      avatar.textContent = 'char';
+    }
   }
 
   function setGroupBusy(busy, speaker, groupArg) {
@@ -20234,12 +20282,13 @@ button.moment-reply .moment-reply-target {
     if (plus) plus.disabled = busy || !hasMembers;
     if (busy) {
       const name = speaker ? getCharName(speaker) : '有人';
-      setText('groupTypingAvatar', getInitial(name));
+      setGroupTypingSpeaker(speaker);
       setText('groupTypingLabel', speaker ? name + ' 正在输入' : '有人正在输入');
       const status = document.getElementById('groupStatus');
       if (status) status.textContent = speaker ? name + ' 正在输入…' : '有人正在输入…';
       scrollGroupToBottom('smooth');
     } else {
+      setGroupTypingSpeaker(null);
       setText('groupTypingLabel', '正在输入');
       updateGroupHeader();
     }
@@ -20356,7 +20405,7 @@ button.moment-reply .moment-reply-target {
       showScreen('groups', { replaceHistory: true });
       return;
     }
-    if (isGroupPending(group.id)) return;
+    if (isGroupPending(group.id) || groupBatchReplyRunning.has(group.id)) return;
     const input = document.getElementById('groupInput');
     if (!input) return;
     const text = str(input.value).trim();
@@ -20385,8 +20434,8 @@ button.moment-reply .moment-reply-target {
       showToast('先创建一个群聊。', 'warning');
       return;
     }
-    if (isGroupPending(group.id)) {
-      showToast('有人在群里说话，等这条回完再发吧。', 'info');
+    if (isGroupPending(group.id) || groupBatchReplyRunning.has(group.id)) {
+      showToast('群友还在依次回复，等这一轮说完再发吧。', 'info');
       return;
     }
     const speaker = pickGroupSpeaker(group);
@@ -27892,6 +27941,39 @@ button.moment-reply .moment-reply-target {
     });
   }
 
+  function bindGroupSwipeBack() {
+    const screen = document.getElementById('screen-group');
+    if (!screen) return;
+    let start = null;
+    let exiting = false;
+    screen.addEventListener('touchstart', function (event) {
+      if (currentScreen !== 'group' || exiting || event.touches.length !== 1) return;
+      const target = event.target;
+      if (target.closest('input, textarea, select, button, .composer, .chat-action-panel, .sticker-panel, .multi-select-bar, .modal-card, .chat-empty button')) return;
+      const selection = window.getSelection ? String(window.getSelection()) : '';
+      if (selection) return;
+      const touch = event.touches[0];
+      start = { x: touch.clientX, y: touch.clientY };
+    }, { passive: true });
+    screen.addEventListener('touchend', function (event) {
+      if (!start || exiting) return;
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      start = null;
+      if (dx < 90 || Math.abs(dy) > 70 || Math.abs(dy) > dx * 0.85) return;
+      exiting = true;
+      screen.classList.add('swipe-exit');
+      window.setTimeout(function () {
+        screen.classList.remove('swipe-exit');
+        exiting = false;
+        navigateBack('groups');
+      }, 230);
+    }, { passive: true });
+    screen.addEventListener('touchcancel', function () { start = null; }, { passive: true });
+  }
+
+  bindGroupSwipeBack();
   syncAppViewportHeight();
   window.addEventListener('resize', scheduleViewportSync, { passive: true });
   window.addEventListener('orientationchange', function () {
