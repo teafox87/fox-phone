@@ -68,7 +68,7 @@ https://github.com/teafox87/fox-phone
 ```powershell
 git remote add origin https://github.com/teafox87/fox-phone.git
 git push -u origin main
-git push origin v1.0.1
+git push origin v1.0.2
 ```
 
 如果已经添加过 `origin`：
@@ -146,5 +146,6 @@ GitHub Actions 会自动重新部署，通常 1 分钟左右生效。
 
 ## 版本
 
-- `v1.0.0`：初始 Fox Phone 单文件版本
+- `v1.0.0`：初始单文件版本
 - `v1.0.1`：品牌名改为 Fox Phone，保留本地数据兼容的源文件名
+- `v1.0.2`：Fox Phone 品牌文案与间距微调
