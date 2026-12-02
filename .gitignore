@@ -1,0 +1,11 @@
+# 公开仓库白名单：只提交应用、README 和部署工作流。
+# 这样即使仓库放在当前工作目录，也不会误传开题报告、简历、PDF、
+# 备份 JSON、浏览器测试目录或临时文件。
+*
+!.gitignore
+!README.md
+!.gitattributes
+!小手机.html
+!.github/
+!.github/workflows/
+!.github/workflows/deploy-pages.yml
